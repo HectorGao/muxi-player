@@ -76,6 +76,31 @@ import MuxiCore
     await reconciled.load(source, search: "", scope: .movies, force: true)
     try require(reconciled.state(source, search: "", scope: .movies).items.count == 4 && reconciled.state(source, search: "", scope: .movies).total == 13_000, "Daily reconciliation retained a removed movie or stale total")
     CatalogFixtureProtocol.removeOldItem = false
+    let sourceCategoryLookups = CatalogFixtureProtocol.queries.filter { $0["ac"] == "list" }.count
+    await reconciled.load(source, search: "New keyword", scope: .series)
+    try require(CatalogFixtureProtocol.queries.filter { $0["ac"] == "list" }.count == sourceCategoryLookups && sourceCategoryLookups == 2,
+                "Source categories were requested again for a different search, scope or store")
+
+    let categoryFile = directory.appendingPathComponent("categories-" + key + ".json")
+    var categories = try JSONSerialization.jsonObject(with: Data(contentsOf: categoryFile)) as! [String: Any]
+    categories["checkedAt"] = 0
+    try JSONSerialization.data(withJSONObject: categories).write(to: categoryFile)
+    CatalogFixtureProtocol.offline = true
+    let restarted = OnlineLibraryStore(client: client, directory: directory)
+    await restarted.load(source, search: "", scope: .movies, force: true)
+    let offline = restarted.state(source, search: "", scope: .movies)
+    try require(offline.fromCache && offline.items.count == 4 && offline.error != nil, "Offline refresh replaced a good disk snapshot")
+    try require(offline.checkedAt == reconciled.state(source, search: "", scope: .movies).checkedAt,
+                "Offline refresh mislabeled the last successful sync time")
+    CatalogFixtureProtocol.offline = false
+    let concurrent = OnlineSource(name: "Concurrent fixture", url: URL(string: "https://catalog.fixture/concurrent")!)
+    let lookupsBefore = CatalogFixtureProtocol.queries.filter { $0["ac"] == "list" }.count
+    async let movieLoad: Void = restarted.load(concurrent, search: "", scope: .movies)
+    async let seriesLoad: Void = restarted.load(concurrent, search: "", scope: .series)
+    _ = await (movieLoad, seriesLoad)
+    try require(CatalogFixtureProtocol.queries.filter { $0["ac"] == "list" }.count == lookupsBefore + 1,
+                "Concurrent scopes made duplicate category requests")
+    print("PASS: shared source category cache and offline fallback after restart")
     print("PASS: legacy 67-row cache, full totals, scoped categories, partial retry, deduplication and independent paging cursors")
 }
 
@@ -85,6 +110,7 @@ private final class CatalogFixtureProtocol: URLProtocol {
     private static var failing = false
     private static var actionPage: Int?
     private static var removing = false
+    private static var disconnected = false
     static var queries: [[String: String]] { lock.lock(); defer { lock.unlock() }; return recorded }
     static var failDrama: Bool {
         get { lock.lock(); defer { lock.unlock() }; return failing }
@@ -98,11 +124,16 @@ private final class CatalogFixtureProtocol: URLProtocol {
         get { lock.lock(); defer { lock.unlock() }; return removing }
         set { lock.lock(); defer { lock.unlock() }; removing = newValue }
     }
+    static var offline: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return disconnected }
+        set { lock.lock(); defer { lock.unlock() }; disconnected = newValue }
+    }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let query = Dictionary((URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { _, new in new })
         Self.lock.lock(); Self.recorded.append(query); Self.lock.unlock()
+        if Self.offline { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
         if query["t"] == "7", Self.failDrama { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
         if query["t"] == "6", Int(query["pg"] ?? "1") == Self.failActionPage { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
         let categories: [[String: Any]] = [["type_id": 1, "type_name": "电视剧"], ["type_id": 2, "type_name": "电影"],

@@ -25,7 +25,10 @@ import MuxiCore
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in
             do {
-                if CommandLine.arguments.contains("--community") { try await community() }
+                if let index = CommandLine.arguments.firstIndex(of: "--community") {
+                    try await community(name: CommandLine.arguments.dropFirst(index + 1).first)
+                }
+                else if CommandLine.arguments.contains("--archive") { try await archives() }
                 else {
                     try await checkCatalogPaging()
                     if !CommandLine.arguments.contains("--catalog") {
@@ -152,31 +155,20 @@ import MuxiCore
         print("PASS: live public media Range 206 and attributed IMDb rating")
     }
 
-    static func community() async throws {
-        let candidates = [("金鹰资源", "https://jyzyapi.com/provide/vod/"), ("魔都资源", "https://www.mdzyapi.com/api.php/provide/vod/")]
+    static func community(name: String?) async throws {
+        let candidates = OnlineSource.defaults.filter { (name.map { [$0] } ?? ["金鹰资源", "魔都资源", "iKun 资源"]).contains($0.name) }
+        try require(!candidates.isEmpty, "No matching community preset")
         let client = OnlineCatalogClient()
-        for (name, address) in candidates {
-            let source = OnlineSource(name: name, url: URL(string: address)!)
+        for source in candidates {
+            let name = source.name
             let categories = try await client.categories(source: source)
             try require(!OnlineCategory.ids(for: .movies, in: categories).isEmpty, name + ": no movie categories")
             let page = try await client.page(source: source, search: "肖申克的救赎", categories: categories)
             guard let item = page.items.first(where: { $0.media.Name == "肖申克的救赎" && $0.media.Type == "Movie" }) else { throw CatalogError(name + ": exact movie search failed") }
-            let suite = "com.hectorgao.muxi-player.community-check." + UUID().uuidString
-            let defaults = UserDefaults(suiteName: suite)!
-            let playback = PlaybackController(headless: true, resumeDefaults: defaults)
-            playback.volume = 0
-            playback.playOnline(item, source: source, route: 0, episode: 0, fromStart: true)
-            do {
-                try await wait(name + ": actual HLS decode") { playback.isPlaying && playback.position > 0.5 && (playback.engine?.videoHeight ?? 0) > 0 && !playback.audioTracks.isEmpty }
-                print("PASS: " + name + " exact search, categories and actual libmpv decode (\(playback.engine?.videoHeight ?? 0)p, \(playback.audioTracks.count) audio tracks)")
-                await playback.stop()
-                defaults.removePersistentDomain(forName: suite)
-            } catch {
-                let failure = playback.error ?? "none"
-                await playback.stop(); defaults.removePersistentDomain(forName: suite)
-                throw CatalogError(name + ": " + error.localizedDescription + "; player=" + failure)
-            }
+            let height = try await decode(item, source: source, route: 0, requireAudio: true)
+            print("PASS: \(name) exact search, categories and actual HLS decode (\(height)p)")
         }
+        if name != nil { return }
         let source = OnlineSource.defaults.first { $0.name == "光速资源" }!
         let store = OnlineLibraryStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("muxi-live-catalog-" + UUID().uuidString))
         await store.load(source, search: "", scope: .movies)
@@ -184,5 +176,47 @@ import MuxiCore
         let state = store.state(source, search: "", scope: .movies)
         try require(state.error == nil && state.totalIsExact && state.total > 1_000 && state.items.allSatisfy { $0.media.Type == "Movie" }, "Live movie category paging failed: " + (state.error ?? "unknown total"))
         print("PASS: 光速电影分类 · loaded \(state.items.count) / total \(state.total), independent category cursors")
+    }
+
+    static func archives() async throws {
+        let samples = [("silent_films", "ThePhantomoftheOpera", "Phantom of the Opera"),
+                       ("animationandcartoons", "ElephantsDream", "Elephants Dream")]
+        let client = OnlineCatalogClient()
+        for (collection, id, title) in samples {
+            guard let source = OnlineSource.defaults.first(where: { $0.collection == collection }) else {
+                throw CatalogError("Missing Archive preset: \(collection)")
+            }
+            let page = try await client.page(source: source)
+            let search = try await client.page(source: source, search: title)
+            guard let item = search.items.first(where: { $0.remoteID == id }) else { throw CatalogError("Archive search did not find \(title)") }
+            let routes = try await client.routes(for: item, source: source)
+            guard let route = routes.firstIndex(where: { $0.episodes.first?.url.pathExtension.lowercased() == "mp4" }) else {
+                throw CatalogError("Archive sample did not offer an MP4")
+            }
+            let height = try await decode(item, source: source, route: route, requireAudio: false)
+            print("PASS: \(collection) (\(page.total) records), \(title) search and actual MP4 decode (\(height)p)")
+        }
+    }
+
+    static func decode(_ item: OnlineItem, source: OnlineSource, route: Int, requireAudio: Bool) async throws -> Int {
+        let suite = "com.hectorgao.muxi-player.live-check." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let playback = PlaybackController(headless: true, resumeDefaults: defaults)
+        playback.volume = 0
+        playback.playOnline(item, source: source, route: route, episode: 0, fromStart: true)
+        do {
+            try await wait(source.name + ": actual libmpv decode") {
+                playback.isPlaying && playback.position > 0.5 && (playback.engine?.videoHeight ?? 0) > 0 &&
+                    (!requireAudio || !playback.audioTracks.isEmpty)
+            }
+            let height = playback.engine?.videoHeight ?? 0
+            await playback.stop()
+            return height
+        } catch {
+            let failure = playback.error ?? "none"
+            await playback.stop()
+            throw CatalogError(error.localizedDescription + "; player=" + failure)
+        }
     }
 }

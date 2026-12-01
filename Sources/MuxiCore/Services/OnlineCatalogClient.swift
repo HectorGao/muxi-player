@@ -29,7 +29,12 @@ public struct OnlineSource: Codable, Identifiable, Hashable {
         .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211008")!, name: "虎牙资源", url: URL(string: "https://www.huyaapi.com/api.php/provide/vod/")!, isDefault: true),
         .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211009")!, name: "火狐资源", url: URL(string: "https://hhzyapi.com/api.php/provide/vod/")!, isDefault: true),
         .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211010")!, name: "金鹰资源", url: URL(string: "https://jyzyapi.com/provide/vod/")!, isDefault: true),
-        .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211011")!, name: "魔都资源", url: URL(string: "https://www.mdzyapi.com/api.php/provide/vod/")!, isDefault: true)
+        .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211011")!, name: "魔都资源", url: URL(string: "https://www.mdzyapi.com/api.php/provide/vod/")!, isDefault: true),
+        .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211012")!, name: "iKun 资源", url: URL(string: "https://ikunzyapi.com/api.php/provide/vod/")!, isDefault: true),
+        .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211013")!, name: "Internet Archive · 默片",
+              url: URL(string: "https://archive.org")!, kind: .archive, collection: "silent_films", isDefault: true),
+        .init(id: UUID(uuidString: "0FF267EA-B18C-44A7-A93A-9DF594211014")!, name: "Internet Archive · 动画",
+              url: URL(string: "https://archive.org")!, kind: .archive, collection: "animationandcartoons", isDefault: true)
     ]
 
     public static func mergingDefaults(into saved: [OnlineSource]) -> [OnlineSource] {

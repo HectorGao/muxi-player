@@ -27,6 +27,10 @@ import MuxiCore
         var categoriesCheckedAt: Date?
         var totalIsExact: Bool?
     }
+    private struct CategorySnapshot: Codable {
+        let categories: [OnlineCategory]
+        let checkedAt: Date
+    }
     private struct Partition: Codable {
         var page = 0
         var hasMore = true
@@ -59,6 +63,7 @@ import MuxiCore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var requests = Set<String>()
+    @ObservationIgnored private var categoryRequests: [String: Task<CategorySnapshot, Error>] = [:]
 
     init(client: OnlineCatalogClient = OnlineCatalogClient(), credentials: CredentialStore = CredentialStore(),
          directory: URL = URL.applicationSupportDirectory.appendingPathComponent("com.hectorgao.muxi-player/OnlineSearch-v1"),
@@ -100,10 +105,7 @@ import MuxiCore
         let key = key(source, search: search, scope: scope)
         guard requests.insert(key).inserted else { return }
         var state = states[key] ?? State()
-        var cached: Entry?
-        if let data = try? Data(contentsOf: directory.appendingPathComponent(key + ".json")) {
-            cached = try? JSONDecoder().decode(Entry.self, from: data)
-        }
+        let cached = readCache(Entry.self, key: key)
         if let cached, state.items.isEmpty {
             state.items = cached.items; state.total = cached.total; state.page = cached.page
             state.hasMore = cached.hasMore; state.fromCache = true; state.checkedAt = cached.checkedAt
@@ -120,19 +122,30 @@ import MuxiCore
         states[key]?.loading = true; states[key]?.error = nil
         let start = Date()
         do {
-            var categories = cached?.categories ?? []
-            var categoriesCheckedAt = cached?.categoriesCheckedAt
+            var categories: [OnlineCategory] = []
             var categoryError: String?
-            if source.kind == .cms, scope != .all,
-               categories.isEmpty || start.timeIntervalSince(categoriesCheckedAt ?? .distantPast) >= 86_400 {
+            if source.kind == .cms, scope != .all {
+                let categoryKey = "categories-" + self.key(source, search: "", scope: .all)
+                let legacy = cached.flatMap { entry -> CategorySnapshot? in
+                    guard let categories = entry.categories, !categories.isEmpty, let date = entry.categoriesCheckedAt else { return nil }
+                    return CategorySnapshot(categories: categories, checkedAt: date)
+                }
+                let shared = readCache(CategorySnapshot.self, key: categoryKey)
+                let snapshot = shared ?? legacy
+                if shared == nil, let legacy { try? save(legacy, key: categoryKey) }
                 do {
-                    categories = try await client.categories(source: source)
-                    categoriesCheckedAt = start
+                    if let snapshot, start.timeIntervalSince(snapshot.checkedAt) < 86_400 {
+                        categories = snapshot.categories
+                    } else {
+                        categories = try await refreshCategories(source, key: categoryKey).categories
+                    }
                 } catch {
-                    guard !categories.isEmpty else { throw error }
+                    guard let snapshot else { throw error }
+                    categories = snapshot.categories
                     categoryError = "分类暂未更新，正在使用本机分类。可重试。"
                 }
             }
+            try Task.checkCancellation()
             var ids = source.kind == .cms && scope != .all ? OnlineCategory.ids(for: scope, in: categories) : [""]
             if source.kind == .archive, scope == .series { ids = [] }
             if let restricted = URLComponents(url: source.url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value,
@@ -150,6 +163,7 @@ import MuxiCore
             let client = client
             var incoming: [OnlineItem] = []
             var reconciledAll = false
+            var didLoad = ids.isEmpty
             // Each category owns a cursor; an incremental h query never advances it.
             await withTaskGroup(of: (String, Partition?, [OnlineItem], Bool, String?).self) { group in
                 var remaining = requested.makeIterator()
@@ -193,6 +207,7 @@ import MuxiCore
                 for _ in 0..<4 { if let id = remaining.next() { enqueue(id) } }
                 for await (id, partition, items, reconciling, error) in group {
                     if let partition {
+                        didLoad = true
                         partitions[id] = partition; incoming += items
                         if reconciling, id.isEmpty { reconciledAll = true }
                     } else {
@@ -205,13 +220,18 @@ import MuxiCore
             }
             try Task.checkCancellation()
             let errors = ids.compactMap { partitions[$0]?.error }
+            if !didLoad, cached == nil {
+                states[key]?.error = errors.first ?? "暂时无法读取源站。"
+                recordFailure(source.id)
+                return
+            }
             let loadedIDs = ids.flatMap { partitions[$0]?.itemIDs ?? [] }
             let retained = Set(loadedIDs)
             let exact = categoryError == nil && ids.allSatisfy { partitions[$0]?.total != nil && partitions[$0]?.error == nil } && loadedIDs.count == retained.count
             let total = ids.reduce(0) { $0 + (partitions[$1]?.total ?? 0) }
             var previousItems = state.items
             if reconciledAll { previousItems = [] }
-            else if scope != .all { previousItems.removeAll { !retained.contains($0.id) } }
+            else if didLoad, scope != .all { previousItems.removeAll { !retained.contains($0.id) } }
             var merged = Dictionary(state.items.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
             for item in incoming { merged[item.id] = item }
             let ordered = more ? previousItems + incoming : incoming + previousItems
@@ -219,13 +239,14 @@ import MuxiCore
             let unique = ordered.filter { seen.insert($0.id).inserted }.compactMap { merged[$0.id] }
                 .filter { scope.mediaType == nil || $0.media.Type == scope.mediaType }
             let entry = Entry(items: unique, total: total, page: ids.reduce(0) { $0 + (partitions[$1]?.page ?? 0) },
-                              hasMore: ids.contains { partitions[$0]?.hasMore ?? true }, checkedAt: more ? state.checkedAt ?? start : start,
-                              partitions: partitions, categories: categories, categoriesCheckedAt: categoriesCheckedAt, totalIsExact: exact)
+                              hasMore: ids.contains { partitions[$0]?.hasMore ?? true },
+                              checkedAt: more || !didLoad ? state.checkedAt ?? start : start,
+                              partitions: partitions, totalIsExact: exact)
             var cacheError = categoryError ?? (errors.isEmpty ? nil : "部分分类读取失败（\(errors.count)），已有结果已保留。可重试。")
             if ids.count == 1, let error = errors.first { cacheError = error }
             do { try save(entry, key: key) } catch { cacheError = "本次结果已读取，本机缓存暂未写入。" }
             states[key] = State(items: entry.items, error: cacheError, total: entry.total, totalIsExact: exact, page: entry.page, hasMore: entry.hasMore,
-                                fromCache: false, checkedAt: entry.checkedAt)
+                                fromCache: !didLoad, checkedAt: entry.checkedAt)
             if errors.isEmpty { health[source.id] = Health(milliseconds: Int(Date().timeIntervalSince(start) * 1000)) }
             else if errors.count == ids.count { recordFailure(source.id) }
         } catch {
@@ -233,6 +254,19 @@ import MuxiCore
             states[key]?.error = Self.message(error)
             recordFailure(source.id)
         }
+    }
+
+    private func refreshCategories(_ source: OnlineSource, key: String) async throws -> CategorySnapshot {
+        if let request = categoryRequests[key] { return try await request.value }
+        let client = client
+        let request = Task {
+            CategorySnapshot(categories: try await client.categories(source: source), checkedAt: Date())
+        }
+        categoryRequests[key] = request
+        defer { categoryRequests[key] = nil }
+        let snapshot = try await request.value
+        try? save(snapshot, key: key)
+        return snapshot
     }
 
     private nonisolated static func message(_ error: Error) -> String {
@@ -297,7 +331,12 @@ import MuxiCore
         if let data = try? JSONEncoder().encode(favorites) { defaults.set(data, forKey: "onlineFavorites") }
     }
 
-    private func save(_ entry: Entry, key: String) throws {
+    private func readCache<Value: Decodable>(_ type: Value.Type, key: String) -> Value? {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(key + ".json")) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private func save<Value: Encodable>(_ entry: Value, key: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let file = directory.appendingPathComponent(key + ".json")
         try JSONEncoder().encode(entry).write(to: file, options: .atomic)
