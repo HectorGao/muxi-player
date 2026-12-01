@@ -7,6 +7,7 @@
 - 分类缓存回归通过，覆盖不同搜索和分类共用缓存、并发去重、重启后继续使用缓存及断网时保留上次成功同步时间。
 - iKun 的目录、分类、搜索和 HLS 通过短时原生解码抽测。Internet Archive 默片和动画合集通过实际搜索与 MP4 解码。逐源结果见[社区源记录](community-sources.md)。
 - 正式版所需的签名与安装验收列在[正式版准备](stable-release.md)。
+- [alpha.14 预览版](https://github.com/HectorGao/muxi-player/releases/tag/v0.1.0-alpha.14) 对应 `42935f1`，构建号 `2026120201`，Apple Silicon、macOS 14+、临时签名。六个公开附件的大小和 SHA-256 通过核对，完整 APP ZIP 下载后通过独立签名验证。
 
 ## 2026-11-18 · alpha.13 站点卡片与分类分页
 
