@@ -4,12 +4,12 @@
         <title>MuxiPlayer</title>
         <item>
             <title>0.1.0</title>
-            <pubDate>Wed, 02 Dec 2026 01:52:03 +0800</pubDate>
-            <sparkle:version>2026120201</sparkle:version>
+            <pubDate>Mon, 07 Dec 2026 01:30:37 +0800</pubDate>
+            <sparkle:version>2026120701</sparkle:version>
             <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/HectorGao/muxi-player/releases/download/v0.1.0-alpha.14/MuxiPlayer-0.1.0-alpha.14-macOS-arm64.zip" length="51421332" type="application/octet-stream" sparkle:edSignature="ZVauTBAbH72jnpTlU/m7o8Lg2GN/FwJNPhYI7FMARwXqeLYvzRqnxl/JT93FWcGxxnlQqhqIgsv1VfUQRecXDw=="/>
+            <enclosure url="https://github.com/HectorGao/muxi-player/releases/download/v0.1.0-alpha.15/MuxiPlayer-0.1.0-alpha.15-macOS-arm64.zip" length="51439957" type="application/octet-stream" sparkle:edSignature="cxyRJ6ahDS515RcsV91tJx7zqUNm3VkEF9kKC61hrpu45Yb7FtezGb8WdSiUrWrFfY0SpeeU6nkOisiSbO/1Aw=="/>
         </item>
     </channel>
 </rss>
