@@ -59,6 +59,7 @@ public struct LibraryFilter: Hashable {
     public var genre: String?
     public var country: String?
     public var region: LibraryRegion?
+    public var studio: String?
     public var played: Bool?
     public var kind: String?
     public var resolution: LibraryResolution?
@@ -67,17 +68,19 @@ public struct LibraryFilter: Hashable {
     public var chart: MovieChartKind?
     public init() {}
     public var isActive: Bool {
-        year != nil || decade != nil || genre != nil || country != nil || region != nil || played != nil ||
+        year != nil || decade != nil || genre != nil || country != nil || region != nil || studio != nil || played != nil ||
         kind != nil || resolution != nil || videoRange != nil || audio != nil || chart != nil
     }
 
     public func apply(to items: [MediaItem], search: String = "") -> [MediaItem] {
-        items.filter { item in
+        let studioKey = studio.flatMap(LibraryStudio.canonicalName).map(LibraryStudio.key)
+        return items.filter { item in
             (year == nil || item.ProductionYear == year) &&
             (decade == nil || item.ProductionYear.map { decade == -1 ? $0 < 1980 : ($0 >= decade! && $0 < decade! + 10) } == true) &&
             (genre == nil || item.Genres?.contains(genre!) == true) &&
             (country == nil || (country == "" ? (item.ProductionLocations ?? []).isEmpty : item.ProductionLocations?.contains(country!) == true)) &&
             (region == nil || region!.matches(item.ProductionLocations ?? [])) &&
+            (studioKey == nil || item.studioNames.contains { LibraryStudio.key($0) == studioKey }) &&
             (played == nil || (item.UserData?.Played ?? false) == played) &&
             (kind == nil || item.Type == kind) &&
             (resolution == nil || item.matches(resolution!)) &&

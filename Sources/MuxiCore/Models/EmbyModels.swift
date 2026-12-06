@@ -2,6 +2,12 @@ import Foundation
 
 // Wire models keep Emby's field names so optional server fields stay explicit.
 public struct MediaItem: Codable, Identifiable, Hashable {
+    public struct Studio: Codable, Hashable {
+        public let Name: String?
+
+        public init(name: String) { Name = name }
+    }
+
     public let Id: String
     public let Name: String
     public var `Type`: String?
@@ -17,6 +23,7 @@ public struct MediaItem: Codable, Identifiable, Hashable {
     public var UserData: UserData?
     public var IsFolder: Bool?
     public var Genres: [String]?
+    public var Studios: [Studio]?
     public var ProductionLocations: [String]?
     public var DateCreated: String?
     public var SortName: String?

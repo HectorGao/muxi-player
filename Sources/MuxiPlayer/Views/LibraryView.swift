@@ -46,7 +46,7 @@ struct LibraryView: View {
                 } else if library.items.isEmpty, library.error == nil {
                     ContentUnavailableView(searching || filtering ? "没有找到影片" : selection == "favorites" ? "把喜欢的影片留在这里" : "这里还没有影片",
                                            systemImage: searching ? "magnifyingglass" : selection == "favorites" ? "heart" : "film",
-                                           description: Text(filtering ? "试试调整年份、类型、国家或观看状态。" : searching ? "试试其他片名或关键词。" : selection == "favorites" ? "点击海报或详情中的爱心，收藏会同步到服务器。" : "请检查媒体库和账号访问权限。"))
+                                           description: Text(filtering ? "试试调整筛选条件。" : searching ? "试试其他片名或关键词。" : selection == "favorites" ? "点击海报或详情中的爱心，收藏会同步到服务器。" : "请检查媒体库和账号访问权限。"))
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 185), spacing: 20)], alignment: .leading, spacing: 26) {
                         ForEach(library.items) { item in card(item) }
@@ -109,7 +109,7 @@ struct LibraryView: View {
                                 Button("重建完整索引") { Task { await library.prepareFilters(client: client, selection: selection, force: true, rebuild: true) } }
                             }.fixedSize().disabled(library.indexing)
                         }
-                        Text("依据媒体源元数据筛选；未提供的画质、音频与产地列为未标注。蓝光指源格式。")
+                        Text("制作方来自媒体库标注，未标注的作品可在「全部」查看。蓝光指源格式。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(18).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))

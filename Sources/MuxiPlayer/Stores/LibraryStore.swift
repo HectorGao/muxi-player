@@ -57,14 +57,15 @@ struct LibraryShelf {
         guard Self.canFilter(selection) || !search.isEmpty else { return }
         let cacheScope = selection + (search.isEmpty ? "" : "|search:" + search.lowercased())
         let scope = "\(client.baseURL)|\(client.connection?.user.Id ?? "")|\(cacheScope)"
-        if !force && !rebuild, indexScope == scope, filterIndex != nil,
-           let indexUpdatedAt, Date().timeIntervalSince(indexUpdatedAt) < 300 { return }
+        let cached = indexCache.load(client: client, scope: cacheScope)
+        let needsFullIndex = rebuild || cached?.includesStudios != true
+        let fresh = !needsFullIndex && cached.map { Date().timeIntervalSince($0.syncedAt) < 300 } == true
+        if !force && !rebuild, indexScope == scope, filterIndex != nil, indexing || fresh { return }
         let token = UUID()
         indexGeneration = token; indexScope = scope; indexCacheScope = cacheScope; indexError = nil
-        let cached = rebuild ? nil : indexCache.load(client: client, scope: cacheScope)
         filterIndex = cached?.items; indexUpdatedAt = cached?.syncedAt
         indexedCount = cached?.items.count ?? 0
-        if !force, let cached, Date().timeIntervalSince(cached.syncedAt) < 300 { return }
+        if !force, fresh { return }
         indexing = true
         defer { if indexGeneration == token { indexing = false } }
         let started = Date()
@@ -96,7 +97,7 @@ struct LibraryShelf {
         do {
             var collected: [MediaItem]
             var reconciledAt = cached?.reconciledAt ?? started
-            if let cached {
+            if let cached, !needsFullIndex {
                 // Overlap avoids missing changes made while the previous paginated pass was running.
                 let since = cached.syncedAt.addingTimeInterval(-300)
                 var merged = Dictionary(uniqueKeysWithValues: cached.items.map { ($0.id, $0) })
@@ -111,7 +112,7 @@ struct LibraryShelf {
                     else { collected = Array(merged.values) }
                     reconciledAt = started
                 } else { collected = Array(merged.values) }
-            } else { collected = try await pages() }
+            } else { collected = try await pages(); reconciledAt = started }
             try Task.checkCancellation()
             guard indexGeneration == token else { return }
             let entry = LibraryIndexCache.Entry(items: collected, syncedAt: started, reconciledAt: reconciledAt)

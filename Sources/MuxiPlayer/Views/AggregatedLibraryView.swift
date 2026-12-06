@@ -91,6 +91,9 @@ private struct SourceLibrarySection: View {
             }
             if LibraryStore.canFilter(selection), library.path.isEmpty {
                 MovieRatingControls(filter: $library.filter)
+                if selection == "series" || library.filter.studio != nil {
+                    StudioFilterRow(items: library.filterIndex ?? library.items, selected: $library.filter.studio)
+                }
                 if !library.ratingNotice.isEmpty { Text(library.ratingNotice).font(.caption).foregroundStyle(.secondary) }
             }
             if library.loading { ProgressView("正在读取媒体库…") }

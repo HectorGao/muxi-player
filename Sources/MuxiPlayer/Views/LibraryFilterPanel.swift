@@ -53,6 +53,7 @@ struct LibraryFilterPanel: View {
                     }
                 }.scrollIndicators(.hidden)
             }
+            StudioFilterRow(items: index, selected: $library.filter.studio)
             HStack(alignment: .top, spacing: 14) {
                 title("年代")
                 ScrollView(.horizontal) {
@@ -105,6 +106,37 @@ struct LibraryFilterPanel: View {
 
     private func countryName(_ value: String) -> String {
         Self.countryLabels[value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? value
+    }
+}
+
+struct StudioFilterRow: View {
+    let items: [MediaItem]
+    @Binding var selected: String?
+    @ViewState private var showingStudios = false
+
+    var body: some View {
+        let names = Set(items.flatMap(\.studioNames))
+        let extra = names.subtracting(LibraryStudio.featured).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let other = selected.flatMap { LibraryStudio.featured.contains($0) ? nil : $0 }
+        HStack(alignment: .top, spacing: 14) {
+            Text("制作方").font(.callout).foregroundStyle(.secondary).frame(width: 52, alignment: .leading).padding(.top, 6)
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    FilterOptionButton(text: "全部", selected: selected == nil) { selected = nil }
+                    ForEach(LibraryStudio.featured, id: \.self) { name in
+                        FilterOptionButton(text: name, selected: selected == name) { selected = name }
+                    }
+                    if !extra.isEmpty || other != nil {
+                        FilterOptionButton(text: other ?? "更多…", selected: other != nil) { showingStudios = true }
+                            .popover(isPresented: $showingStudios) {
+                                SearchableFilterList(title: "选择制作方", values: extra, selected: selected, label: { $0 }) { value in
+                                    selected = value; showingStudios = false
+                                }
+                            }
+                    }
+                }
+            }.scrollIndicators(.hidden)
+        }
     }
 }
 

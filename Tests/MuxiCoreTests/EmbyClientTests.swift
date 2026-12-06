@@ -415,6 +415,23 @@ import Testing
         }
     }
 
+    @Test func testStudioMetadataRequestedForEmbyAndJellyfin() async throws {
+        let auth = try decode(Authentication.self, #"{"AccessToken":"fixture-token","User":{"Id":"u","Name":"demo"}}"#)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureProtocol.self]
+        for kind in MediaServerKind.allCases {
+            let connection = Connection(baseURL: base, authentication: auth, serverKind: kind)
+            let client = EmbyClient(baseURL: base, deviceID: "studio-metadata-query", connection: connection,
+                                    session: URLSession(configuration: config))
+            for metadataOnly in [false, true] {
+                let page = try await client.items(type: "Series", metadataOnly: metadataOnly)
+                #expect(page.Items.first?.studioNames == ["Apple TV+"])
+            }
+            let ids = try await client.items(type: "Series", metadataOnly: true, idsOnly: true)
+            #expect(ids.Items.first?.Studios == nil)
+        }
+    }
+
     @Test func testFavoriteMutationReturnsConfirmedServerState() async throws {
         let auth = try decode(Authentication.self, #"{"AccessToken":"fixture-token","User":{"Id":"u","Name":"demo"}}"#)
         let config = URLSessionConfiguration.ephemeral
@@ -552,6 +569,14 @@ final class FixtureProtocol: URLProtocol {
                 #expect(fields.contains("ProductionYear") && fields.contains("CommunityRating"))
             }
             response = #"{"Items":[{"Id":"42","Name":"Film","ImageTags":{"Primary":"poster-tag"},"BackdropImageTags":["backdrop-tag"],"ProductionYear":2017,"CommunityRating":7.598}],"TotalRecordCount":1}"#
+        } else if request.value(forHTTPHeaderField: "Authorization")?.contains("DeviceId=\"studio-metadata-query\"") == true {
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems ?? []
+            let idsOnly = query.first { $0.name == "EnableUserData" }?.value == "false"
+            let fields = query.first { $0.name == "Fields" }?.value?.split(separator: ",") ?? []
+            #expect(fields.contains("Studios") == !idsOnly)
+            let studioID = jellyfin ? #""3613c20f-24a6-46c2-8284-884d973b46eb""# : "812"
+            let studios = idsOnly ? "" : #","Studios":[{"Id":\#(studioID),"Name":"Apple TV"}]"#
+            response = #"{"Items":[{"Id":"42","Name":"Series","Type":"Series"\#(studios)}],"TotalRecordCount":1}"#
         } else if jellyfin {
             #expect(["/proxy/emby/Users/u/Views", "/proxy/emby/Users/u/Items/Resume", "/proxy/emby/Users/u/Items", "/proxy/emby/Users/u/Items/42"].contains(path))
             #expect(request.httpMethod == "GET")

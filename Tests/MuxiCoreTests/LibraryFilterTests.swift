@@ -38,6 +38,33 @@ struct LibraryFilterTests {
             #expect(filter.apply(to: items).map(\.id) == ids)
         }
     }
+
+    @Test func studioAliasesCombineWithRegionAndSeriesFilters() throws {
+        let items = try JSONDecoder().decode([MediaItem].self, from: Data(#"""
+        [
+          {"Id":"disney","Name":"Series A","Type":"Series","ProductionLocations":["United States"],"Studios":[{"Name":" Walt  Disney  Television ","Id":12},{"Name":"Disney+"}]},
+          {"Id":"netflix","Name":"Series B","Type":"Series","ProductionLocations":["法国"],"Studios":[{"Name":"奈飞","Id":"abcdefgh"},{"Name":"BBC Studios"},{"Name":"bbc studios"}]},
+          {"Id":"hbo","Name":"Series C","Type":"Series","ProductionLocations":["United States"],"Studios":[{"Name":"HBO Max"}]},
+          {"Id":"apple","Name":"Series D","Type":"Series","ProductionLocations":["United Kingdom"],"Studios":[{"Name":"Apple Studios"}]},
+          {"Id":"movie","Name":"Movie A","Type":"Movie","ProductionLocations":["United States"],"Studios":[{"Name":"Netflix"}]},
+          {"Id":"east","Name":"Series E","Type":"Series","ProductionLocations":["Japan"],"Studios":[{"Name":"Netflix"}]},
+          {"Id":"unrelated","Name":"Series F","Type":"Series","ProductionLocations":["United States"],"Studios":[{"Name":"Apple Pie Pictures"}]},
+          {"Id":"unknown","Name":"Netflix Series","Type":"Series","ProductionLocations":["United States"]}
+        ]
+        """#.utf8))
+        #expect(items[0].studioNames == ["Disney+"])
+        #expect(items[1].studioNames == ["Netflix", "BBC Studios"])
+        #expect(items.last?.studioNames.isEmpty == true)
+        for (studio, id) in [("Disney+", "disney"), ("NETFLIX", "netflix"), ("HBO", "hbo"), ("Apple TV+", "apple"), ("bbc studios", "netflix")] {
+            var filter = LibraryFilter()
+            filter.studio = studio
+            #expect(filter.isActive)
+            filter.region = .western
+            filter.kind = "Series"
+            #expect(filter.apply(to: items).map(\.id) == [id])
+            #expect(filter.apply(to: items, search: "unsuitable search").isEmpty)
+        }
+    }
 }
 
 struct MediaSpecificationFilterTests {

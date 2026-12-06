@@ -9,6 +9,7 @@ import MuxiCore
         var items: [MediaItem]
         var syncedAt: Date
         var reconciledAt: Date
+        var includesStudios: Bool? = true
     }
     private let directory: URL
     private var entries: [String: Entry] = [:]

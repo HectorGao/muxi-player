@@ -19,6 +19,7 @@ final class IndexProtocol: URLProtocol {
         let filtered = delta ? ["a", "c"] : ids
         let items: [[String: Any]] = filtered.map { id in
             ["Id": id, "Name": "Film " + id, "Type": "Movie", "ProductionYear": Self.revision == 0 ? 2024 : 2025,
+             "Studios": [["Name": "Apple Studios", "Id": 4]],
              "MediaStreams": [["Index": 0, "Type": "Video", "Width": 3840, "Height": 2160, "DeliveryUrl": "https://private.test/?api_key=must-not-cache"]]]
         }
         let data = try! JSONSerialization.data(withJSONObject: ["Items": items, "TotalRecordCount": items.count])
@@ -68,7 +69,27 @@ final class IndexProtocol: URLProtocol {
             let otherClient = EmbyClient(baseURL: base, deviceID: "index-check", connection: Connection(baseURL: base, authentication: anotherAuth), session: URLSession(configuration: config))
             await other.prepareFilters(client: otherClient, selection: "movies")
             try check(IndexProtocol.fullRequests == 3, "users on the same server never share private metadata")
+
+            let legacyScope = "library:legacy"
+            let legacyCache = LibraryIndexCache(directory: directory)
+            let old = LibraryIndexCache.Entry(items: [MediaItem(id: "old", name: "Old snapshot")],
+                                              syncedAt: Date(), reconciledAt: Date(), includesStudios: nil)
+            try legacyCache.save(old, client: client, scope: legacyScope)
+            let legacy = LibraryStore(indexCache: LibraryIndexCache(directory: directory))
+            IndexProtocol.fail = true
+            await legacy.prepareFilters(client: client, selection: legacyScope)
+            try check(legacy.filterIndex?.map(\.id) == ["old"] && legacy.indexError != nil, "Offline upgrade dropped the old index")
+            IndexProtocol.fail = false
+            await legacy.prepareFilters(client: client, selection: legacyScope)
+            try check(legacy.filterIndex?.count == 2 && legacy.filterIndex?.allSatisfy { $0.studioNames == ["Apple TV+"] } == true,
+                      "Legacy index did not backfill studio metadata on recovery")
+            let updated = LibraryStore(indexCache: LibraryIndexCache(directory: directory))
+            await updated.prepareFilters(client: client, selection: legacyScope)
+            try check(IndexProtocol.fullRequests == 4 && IndexProtocol.deltaRequests == 2,
+                      "Metadata upgrade should pull a full index once and reuse it across restarts")
+            try check(updated.filterIndex?.first?.studioNames == ["Apple TV+"], "Decoded studios did not survive disk cache reuse")
             print("PASS: disk cache, navigation reuse, delta merge, removals, failed sync, URL redaction and category isolation")
+            print("PASS: old metadata backfill, offline preservation and studio persistence")
         } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }
     }
 }

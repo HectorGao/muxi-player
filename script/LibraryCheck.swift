@@ -85,6 +85,12 @@ import MuxiCore
         await store.prepareFilters(client: client, selection: "library:series")
         await cancelledIndex.value
         try check(store.filterIndex?.map(\.id) == ["show"] && !store.indexing, "Stale/cancelled category index replaced new category")
+        store.filter.region = .western; store.filter.studio = "Netflix"
+        await store.refresh(client: client, selection: "library:series", search: "测试剧集")
+        try check(store.items.map(\.id) == ["show"] && store.totalCount == 1, "Studio, region and search did not intersect")
+        store.filter.studio = "HBO"
+        await store.refresh(client: client, selection: "library:series", search: "")
+        try check(store.items.isEmpty && store.totalCount == 0 && store.error == nil, "Unrelated studio matched a series")
         store.resetBrowsing()
         await store.prepareFilters(client: client, selection: "library:films")
         try check(store.filterIndex?.count == 70 && store.indexError == nil, "Full-category metadata index omitted a server-capped page")
