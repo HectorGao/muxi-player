@@ -115,6 +115,28 @@ public final class EmbyClient {
 
     public func item(id: String) async throws -> MediaItem { try await get("\(userPath)/Items/\(id)") }
 
+    public func actorMovies(_ actor: MovieActor, start: Int = 0, limit: Int = 30) async throws -> CastMoviePage<MediaItem> {
+        guard let connection, !actor.name.isEmpty, start >= 0, limit > 0 else { throw EmbyError.invalidResponse }
+        guard let actorID = actor.Id, !actorID.isEmpty else {
+            return CastMoviePage([], next: nil, notice: "媒体源未提供演员编号，目前只能确认当前影片。")
+        }
+        let page: ItemPage = try await get(serverKind == .jellyfin ? "Items" : "\(userPath)/Items", query: [
+            .init(name: "UserId", value: connection.user.Id), .init(name: "Recursive", value: "true"),
+            .init(name: "IncludeItemTypes", value: "Movie"), .init(name: "PersonTypes", value: "Actor"),
+            .init(name: "PersonIds", value: actorID),
+            .init(name: "Fields", value: "People,ProductionYear"), .init(name: "EnableImages", value: "false"),
+            .init(name: "SortBy", value: "SortName"), .init(name: "SortOrder", value: "Ascending"),
+            .init(name: "StartIndex", value: String(start)), .init(name: "Limit", value: String(limit))
+        ])
+        // Some servers also return films the person only directed. Advance by the raw server page.
+        let films = page.Items.filter { item in
+            item.Type == "Movie" && item.actors.contains { $0.Id == actorID }
+        }
+        let end = start + page.Items.count
+        let more = !page.Items.isEmpty && (page.TotalRecordCount.map { end < $0 } ?? (page.Items.count == limit))
+        return CastMoviePage(films, next: more ? end : nil)
+    }
+
     public func setFavorite(itemID: String, isFavorite: Bool) async throws -> UserData {
         guard connection != nil else { throw EmbyError.unauthorized }
         let data = try await data(for: request("\(userPath)/FavoriteItems/\(itemID)", method: isFavorite ? "POST" : "DELETE"))

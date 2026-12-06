@@ -5,8 +5,9 @@ struct MediaDetailView: View {
     let item: MediaItem
     let client: EmbyClient
     let library: LibraryStore
+    let showActor: (MediaItem, MovieActor) -> Void
+    let close: () -> Void
     let play: (MediaItem, Bool, String?) -> Void
-    @Environment(\.dismiss) private var dismiss
     @ViewState private var sources: [MediaSource] = []
     @ViewState private var selectedSource: String?
     @ViewState private var detecting = true
@@ -16,13 +17,17 @@ struct MediaDetailView: View {
     var body: some View {
         let shown = fresh ?? item
         VStack(alignment: .leading, spacing: 22) {
-            HStack { Spacer(); Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction) }
+            HStack { Spacer(); Button("关闭", action: close).keyboardShortcut(.cancelAction) }
             HStack(alignment: .top, spacing: 28) {
                 PosterView(item: shown, client: client).frame(width: 180, height: 270).clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 16) {
                     Text(shown.Name).font(.title.weight(.semibold))
                     Text(shown.subtitle).foregroundStyle(.secondary)
                     RatingBadge(item: shown, compact: false)
+                    if shown.Type == "Movie" {
+                        if fresh == nil && detecting && shown.actors.isEmpty { ProgressView("正在读取演员…").controlSize(.small) }
+                        else { MovieCastView(actors: shown.actors) { showActor(shown, $0) } }
+                    }
                     ScrollView { Text(shown.Overview ?? "暂无简介").frame(maxWidth: .infinity, alignment: .leading).lineSpacing(5) }.frame(maxHeight: 150)
                     if detecting { ProgressView("正在识别片源、编码和轨道…").font(.caption) }
                     if !sources.isEmpty {
@@ -49,9 +54,23 @@ struct MediaDetailView: View {
             if let error = library.favoriteError { Text(error).font(.caption).foregroundStyle(.red) }
         }.padding(28).frame(width: 740).tint(Theme.accent)
             .task {
-                do { fresh = try await client.item(id: item.id) } catch { self.error = "详情更新失败，将使用媒体库中已加载的信息。" }
-                do { sources = try await client.mediaSources(itemID: item.id, engine: .mpv); selectedSource = sources.first?.Id }
-                catch { self.error = "片源信息暂不可用，播放时将重新获取：" + EmbyError.message(error) }
+                guard detecting else { return }
+                do {
+                    let updated = try await client.item(id: item.id)
+                    try Task.checkCancellation()
+                    fresh = updated
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = "详情更新失败，将使用媒体库中已加载的信息。"
+                }
+                do {
+                    let versions = try await client.mediaSources(itemID: item.id, engine: .mpv)
+                    try Task.checkCancellation()
+                    sources = versions; selectedSource = versions.first?.Id
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.error = "片源信息暂不可用，播放时将重新获取：" + EmbyError.message(error)
+                }
                 detecting = false
             }
     }

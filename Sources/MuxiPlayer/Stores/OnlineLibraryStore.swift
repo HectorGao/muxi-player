@@ -101,6 +101,17 @@ import MuxiCore
         states[key(source, search: search, scope: scope)] ?? State()
     }
 
+    func actorMovies(_ actor: MovieActor, for entry: OnlineItem, source: OnlineSource, start: Int) async throws -> CastMoviePage<OnlineItem> {
+        var categories: [OnlineCategory] = []
+        if source.kind == .cms {
+            let categoryKey = "categories-" + key(source, search: "", scope: .all)
+            if let cached = readCache(CategorySnapshot.self, key: categoryKey) { categories = cached.categories }
+            else { categories = (try? await refreshCategories(source, key: categoryKey))?.categories ?? [] }
+        }
+        try Task.checkCancellation()
+        return try await client.actorMovies(actor, for: entry, source: source, start: start, categories: categories)
+    }
+
     func load(_ source: OnlineSource, search: String, scope: OnlineCatalogScope = .all, force: Bool = false, more: Bool = false) async {
         let key = key(source, search: search, scope: scope)
         guard requests.insert(key).inserted else { return }

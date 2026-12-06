@@ -38,6 +38,7 @@ import MuxiCore
         var sanitized = entry
         sanitized.items = entry.items.map { item in
             var item = item
+            item.People = nil
             item.MediaStreams = item.MediaStreams?.map { stream in
                 var stream = stream; stream.DeliveryUrl = nil; return stream
             }

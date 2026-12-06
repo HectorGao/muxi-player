@@ -174,8 +174,14 @@ struct OnlineDetailView: View {
     let selected: OnlineSelection
     @Bindable var store: OnlineLibraryStore
     let resume: OnlineResume?
+    let showActor: (OnlineItem, MovieActor) -> Void
+    let close: () -> Void
     let play: (Int, Int) -> Void
-    @Environment(\.dismiss) private var dismiss
+    @ViewState private var fresh: OnlineItem?
+    @ViewState private var actors: [MovieActor] = []
+    @ViewState private var creditError: String?
+    @ViewState private var creditAttempt = 0
+    @ViewState private var completedCreditAttempt: Int?
     @ViewState private var routes: [OnlineRoute] = []
     @ViewState private var route = 0
     @ViewState private var episode = 0
@@ -184,13 +190,20 @@ struct OnlineDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack { Text(selected.source.name).font(.caption).foregroundStyle(.secondary); Spacer(); Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction) }
+            HStack { Text(selected.source.name).font(.caption).foregroundStyle(.secondary); Spacer(); Button("关闭", action: close).keyboardShortcut(.cancelAction) }
             HStack(alignment: .top, spacing: 26) {
                 PosterView(item: selected.entry.media, client: nil).frame(width: 180, height: 270).clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 16) {
                     Text(selected.entry.media.Name).font(.title2.weight(.semibold))
                     Text(selected.entry.media.subtitle).foregroundStyle(.secondary)
                     RatingBadge(item: selected.entry.media, fallbackLabel: "片源", compact: false)
+                    if selected.entry.media.Type == "Movie" {
+                        if actors.isEmpty && completedCreditAttempt != creditAttempt { ProgressView("正在读取演员…").controlSize(.small) }
+                        else { MovieCastView(actors: actors) { showActor(fresh ?? selected.entry, $0) } }
+                        if let creditError {
+                            HStack { Text(creditError).font(.caption); Button("重试演员资料") { creditAttempt += 1 } }
+                        }
+                    }
                     ScrollView { Text(selected.entry.media.Overview ?? "暂无简介").lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 100)
                     if loading { ProgressView("正在读取线路与分集…") }
                     if !routes.isEmpty {
@@ -221,15 +234,35 @@ struct OnlineDetailView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(26).frame(width: 750)
             .task {
+                guard loading else { return }
                 do {
-                    routes = try await OnlineCatalogClient().routes(for: selected.entry, source: selected.source)
+                    let detail = try await OnlineCatalogClient().details(for: selected.entry, source: selected.source)
+                    try Task.checkCancellation()
+                    routes = detail.routes; fresh = detail.entry; actors = detail.entry.media.actors
+                    if routes.isEmpty { error = "这个源暂未提供可播放的线路。" }
                     if let resume, resume.entry.id == selected.entry.id,
                        let routeIndex = routes.firstIndex(where: { $0.name == resume.routeName }) {
                         route = routeIndex
                         episode = routes[routeIndex].episodes.firstIndex { $0.name == resume.episodeName } ?? 0
                     }
-                } catch { self.error = "这个源暂未提供可播放的线路，请稍后重试。" }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    fresh = selected.entry; actors = selected.entry.media.actors
+                    self.error = "这个源暂未提供可播放的线路，请稍后重试。"
+                }
                 loading = false
+            }
+            .task(id: [AnyHashable(fresh?.id), AnyHashable(creditAttempt)]) {
+                guard let fresh, fresh.media.Type == "Movie", completedCreditAttempt != creditAttempt else { return }
+                do {
+                    let cast = try await OnlineCatalogClient().onlineActors(for: fresh)
+                    try Task.checkCancellation()
+                    actors = cast; creditError = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    creditError = "Wikidata 演员资料暂不可用。"
+                }
+                completedCreditAttempt = creditAttempt
             }
     }
 }

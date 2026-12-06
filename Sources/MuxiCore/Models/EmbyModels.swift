@@ -1,5 +1,30 @@
 import Foundation
 
+public struct MovieActor: Codable, Hashable, Identifiable {
+    public var Id: String?
+    public var Name: String?
+    public var `Type`: String?
+    public var Role: String?
+    public var alternateNames: [String]?
+
+    public init(name: String, id: String? = nil, alternateNames: [String]? = nil) {
+        Name = name; Id = id; Type = "Actor"; self.alternateNames = alternateNames
+    }
+
+    public var name: String { (Name ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var id: String { Id.flatMap { $0.isEmpty ? nil : $0 } ?? name }
+}
+
+public struct CastMoviePage<Film> {
+    public let films: [Film]
+    public let next: Int?
+    public var notice: String?
+
+    public init(_ films: [Film], next: Int?, notice: String? = nil) {
+        self.films = films; self.next = next; self.notice = notice
+    }
+}
+
 // Wire models keep Emby's field names so optional server fields stay explicit.
 public struct MediaItem: Codable, Identifiable, Hashable {
     public struct Studio: Codable, Hashable {
@@ -24,6 +49,7 @@ public struct MediaItem: Codable, Identifiable, Hashable {
     public var IsFolder: Bool?
     public var Genres: [String]?
     public var Studios: [Studio]?
+    public var People: [MovieActor]?
     public var ProductionLocations: [String]?
     public var DateCreated: String?
     public var SortName: String?
@@ -43,6 +69,10 @@ public struct MediaItem: Codable, Identifiable, Hashable {
     }
 
     public var id: String { Id }
+    public var actors: [MovieActor] {
+        var seen = Set<String>()
+        return (People ?? []).filter { $0.Type == "Actor" && !$0.name.isEmpty && seen.insert($0.id).inserted }
+    }
     public var isContainer: Bool { IsFolder == true || ["Series", "Season", "CollectionFolder", "BoxSet", "Folder"].contains(Type ?? "") }
     public var isFavorite: Bool { UserData?.IsFavorite == true }
     public var resumeTicks: Int64 { max(0, UserData?.PlaybackPositionTicks ?? 0) }

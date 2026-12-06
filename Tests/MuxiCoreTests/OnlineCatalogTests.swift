@@ -10,6 +10,43 @@ import Testing
     }
     private var source: OnlineSource { OnlineSource(name: "Test source", url: URL(string: "https://catalog.test/cms")!) }
 
+    @Test func castIsFetchedOnDemandAndRemakesDoNotMatch() throws {
+        let record: [String: Any] = ["list": [["vod_id": 7, "vod_name": "回家（粤语版）", "vod_actor": "甲 / 乙、甲，内详", "type_name": "剧情片", "vod_year": "2000"]]]
+        #expect(try OnlineCatalogClient.parseCMSPage(record, source: source).items.first?.media.People == nil)
+        let page = try OnlineCatalogClient.parseCMSPage(record, source: source, includeCast: true)
+        var media = try #require(page.items.first?.media)
+        #expect(media.actors.map(\.name) == ["甲", "乙"])
+        let actor = MovieActor(name: "甲", id: "Q1")
+        #expect(OnlineCatalogClient.creditMatch(media, names: ["回家"], year: 2000, ids: [:], actor: actor) == .confirmed)
+        #expect(OnlineCatalogClient.creditMatch(media, names: ["回家"], year: 2001, ids: [:], actor: actor) == .rejected)
+        media.ProviderIds = ["Douban":"1234"]
+        #expect(OnlineCatalogClient.creditMatch(media, names: ["回家"], year: 2000, ids: ["Douban":"5678"], actor: actor) == .rejected)
+        #expect(OnlineCatalogClient.creditMatch(media, names: ["Home"], year: 2001, ids: ["Douban":"1234"], actor: actor) == .confirmed)
+    }
+
+    @Test func directoryCastAndFilmographyStayInTheSelectedSource() async throws {
+        let client = OnlineCatalogClient(session: session())
+        let source = OnlineSource(name: "Film archive", url: URL(string: "https://catalog.test/cast-cms?token=example")!)
+        var media = MediaItem(id: "x", name: "家")
+        media.ProviderIds = ["Douban":"1234"]; media.People = [MovieActor(name: "张三")]
+        let anchor = OnlineItem(sourceID: source.id, remoteID: "1", media: media)
+        let cast = try await client.onlineActors(for: anchor)
+        #expect(cast.map(\.id) == ["Q123"])
+        let page = try await client.actorMovies(try #require(cast.first), for: anchor, source: source, start: 0)
+        #expect(page.films.map(\.remoteID) == ["201"] && page.next == nil)
+        #expect(page.films.allSatisfy { $0.sourceID == source.id })
+        let other = OnlineSource(name: "Another source", url: source.url)
+        await #expect(throws: CatalogError.self) { try await client.actorMovies(cast[0], for: anchor, source: other, start: 0) }
+    }
+
+    @Test func titleOnlyLookupRejectsTwoFilmsWithTheSameTitleAndYear() async throws {
+        var media = MediaItem(id: "film", name: "Same Film")
+        media.ProductionYear = 1940
+        media.People = [MovieActor(name: "Source actor")]
+        let cast = try await OnlineCatalogClient(session: session()).onlineActors(for: OnlineItem(sourceID: source.id, remoteID: "film", media: media))
+        #expect(cast == media.People)
+    }
+
     @Test func cmsParsingHandlesNumbersAndNullWithoutInventingScores() throws {
         let object: [String: Any] = ["list": [["vod_id": 7, "vod_name": "海洋", "vod_year": 2024, "vod_score": "8.2", "vod_imdb_id": "tt1856101", "vod_douban_id": 12345]], "total": "1"]
         let page = try OnlineCatalogClient.parseCMSPage(object, source: source)
@@ -185,7 +222,25 @@ private final class OnlineFixtureProtocol: URLProtocol {
                                    ["name": "Duplicate", "url": "https://cms.test/api"],
                                    ["name": "Script", "api": "https://cms.test/spider.js?token=example"]]
         let object: Any
-        if path == "/subscription-array" { object = rows }
+        if path == "/sparql" {
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            #expect(request.url?.host == "query.wikidata.org" && !query.contains { $0.name == "token" })
+            let text = query.first { $0.name == "query" }?.value ?? ""
+            let filmography = text.contains("wd:Q123")
+            let binding = filmography ? ["film":"http://www.wikidata.org/entity/Q10", "filmLabel":"家", "douban":"1234", "year":"2000"] :
+                                        ["film":"http://www.wikidata.org/entity/Q10", "person":"http://www.wikidata.org/entity/Q123", "personLabel":"張三", "en":"Zhang San"]
+            if text.contains("VALUES ?film") {
+                #expect(text.contains("1940") && text.contains("wd:Q20") && text.contains("wd:Q21") && !text.contains("wd:Q99"))
+                object = ["results": ["bindings": [["film":["value":"Q20"]], ["film":["value":"Q21"]]]]]
+            } else {
+                object = ["results": ["bindings": [binding.mapValues { ["value":$0] }]]]
+            }
+        } else if path == "/w/api.php" {
+            object = ["search":[["id":"Q20","label":"Same Film"],["id":"Q21","label":"Same Film"],["id":"Q99","label":"Another Film"]]]
+        } else if path == "/cast-cms" {
+            object = ["list":[["vod_id":201,"vod_name":"家","type_name":"剧情片","vod_douban_id":"1234"],
+                              ["vod_id":202,"vod_name":"家","type_name":"剧情片","vod_douban_id":"4567"]], "pagecount":1]
+        } else if path == "/subscription-array" { object = rows }
         else if path == "/subscription" { object = ["sites": rows] }
         else if path == "/ratings" { object = [["imdbId": "tt1160419", "rating": 8.0, "votes": 1234]] }
         else if path.hasPrefix("/subject/") { object = ["challenge": true] }

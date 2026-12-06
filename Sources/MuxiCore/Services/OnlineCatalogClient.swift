@@ -95,7 +95,7 @@ public struct OnlineCatalogClient {
         return url
     }
 
-    private func json(_ url: URL, allowArray: Bool = false) async throws -> [String: Any] {
+    func json(_ url: URL, allowArray: Bool = false) async throws -> [String: Any] {
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("muxi/0.1 (+https://github.com/HectorGao/muxi-player)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -138,7 +138,7 @@ public struct OnlineCatalogClient {
     }
 
     public func page(source: OnlineSource, search: String = "", page: Int = 1, since: Date? = nil,
-                     categoryID: String? = nil, categories: [OnlineCategory] = []) async throws -> OnlinePage {
+                     categoryID: String? = nil, categories: [OnlineCategory] = [], includeCast: Bool = false) async throws -> OnlinePage {
         if source.kind == .archive {
             var query = "collection:\(source.collection ?? "feature_films") AND mediatype:movies AND NOT access-restricted-item:true"
             if !search.isEmpty {
@@ -176,7 +176,7 @@ public struct OnlineCatalogClient {
         if let categoryID { query.append(.init(name: "t", value: categoryID)) }
         if let since { query.append(.init(name: "h", value: String(max(1, Int(ceil(Date().timeIntervalSince(since) / 3600)) + 1)))) }
         let object = try await json(url(source.url, query: query))
-        var result = try Self.parseCMSPage(object, source: source, page: page, categories: categories)
+        var result = try Self.parseCMSPage(object, source: source, page: page, categories: categories, includeCast: includeCast)
         if let categoryID, let rows = object["list"] as? [[String: Any]] {
             result.totalIsExact = result.totalIsExact && rows.allSatisfy { Self.text($0["type_id"]) == categoryID }
         }
@@ -184,7 +184,7 @@ public struct OnlineCatalogClient {
     }
 
     public static func parseCMSPage(_ object: [String: Any], source: OnlineSource, page: Int = 1,
-                                    categories: [OnlineCategory] = []) throws -> OnlinePage {
+                                    categories: [OnlineCategory] = [], includeCast: Bool = false) throws -> OnlinePage {
         if let list = object["list"], !(list is NSNull), !(list is [[String: Any]]) { throw CatalogError("采集接口的 list 字段格式无效。") }
         guard object.keys.contains("list") else { throw CatalogError("此地址不是苹果 CMS 采集接口。") }
         let rows = object["list"] as? [[String: Any]] ?? []
@@ -193,6 +193,7 @@ public struct OnlineCatalogClient {
             guard !id.isEmpty, !name.isEmpty else { return nil }
             let type = OnlineCategory.mediaType(id: text(record["type_id"]), in: categories) ?? OnlineCategory.mediaType(name: text(record["type_name"])) ?? "Video"
             var media = MediaItem(id: source.id.uuidString + ":" + id, name: name, type: type)
+            if includeCast { media.People = castNames(record["vod_actor"]) }
             media.Overview = text(record["vod_content"]).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             media.ProductionYear = Int(text(record["vod_year"]).prefix(4))
             media.ProductionLocations = text(record["vod_area"]).components(separatedBy: CharacterSet(charactersIn: "/,、" )).filter { !$0.isEmpty }
@@ -225,10 +226,17 @@ public struct OnlineCatalogClient {
         return OnlinePage(items: items, total: total, hasMore: page < pageCount && !rows.isEmpty, totalIsExact: declared != nil && declared! >= 0)
     }
 
-    public func routes(for item: OnlineItem, source: OnlineSource) async throws -> [OnlineRoute] {
+    public func details(for item: OnlineItem, source: OnlineSource) async throws -> (entry: OnlineItem, routes: [OnlineRoute]) {
+        guard item.sourceID == source.id else { throw CatalogError("影片与当前媒体源不符。") }
+        var entry = item
         if source.kind == .archive {
             let object = try await json(source.url.appendingPathComponent("metadata").appendingPathComponent(item.remoteID))
-            guard let files = object["files"] as? [[String: Any]] else { throw CatalogError("此条目暂未提供媒体文件。") }
+            let metadata = object["metadata"] as? [String: Any] ?? [:]
+            if entry.media.ProductionYear == nil { entry.media.ProductionYear = Int(Self.text(metadata["year"] ?? metadata["date"]).prefix(4)) }
+            entry.media.People = Self.castNames(metadata["cast"] ?? metadata["starring"] ?? metadata["actors"])
+            let imdb = Self.text(metadata["imdb-id"])
+            if Self.isIMDbID(imdb) { entry.media.ProviderIds = ["Imdb": imdb] }
+            let files = object["files"] as? [[String: Any]] ?? []
             let episodes = files.compactMap { file -> OnlineEpisode? in
                 guard file["private"] as? String != "true", file["private"] as? Bool != true,
                       let name = file["name"] as? String,
@@ -236,14 +244,35 @@ public struct OnlineCatalogClient {
                 let url = source.url.appendingPathComponent("download").appendingPathComponent(item.remoteID).appendingPathComponent(name)
                 return OnlineEpisode(name: name, url: url)
             }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            guard !episodes.isEmpty else { throw CatalogError("此条目没有可直接播放的公开视频文件。") }
-            return episodes.map { OnlineRoute(name: $0.name, episodes: [$0]) }
+            return (entry, episodes.map { OnlineRoute(name: $0.name, episodes: [$0]) })
         }
         let object = try await json(url(source.url, query: [.init(name: "ac", value: "videolist"), .init(name: "ids", value: item.remoteID)]))
-        guard let rows = object["list"] as? [[String: Any]], let record = rows.first else { throw CatalogError("影片详情暂不可用。") }
+        guard let rows = object["list"] as? [[String: Any]], let record = rows.first(where: { Self.text($0["vod_id"]) == item.remoteID }) else {
+            throw CatalogError("影片详情暂不可用。")
+        }
+        entry.media.People = Self.castNames(record["vod_actor"])
+        var ids = entry.media.ProviderIds ?? [:]
+        let douban = Self.text(record["vod_douban_id"]), imdb = Self.text(record["vod_imdb_id"])
+        if Self.isDoubanID(douban) { ids["Douban"] = douban }
+        if Self.isIMDbID(imdb) { ids["Imdb"] = imdb }
+        entry.media.ProviderIds = ids
         let routes = Self.parseRoutes(from: Self.text(record["vod_play_from"]), urls: Self.text(record["vod_play_url"]))
-        guard !routes.isEmpty else { throw CatalogError("接口没有提供可播放的 HTTP 媒体地址。") }
-        return routes
+        return (entry, routes)
+    }
+
+    public func routes(for item: OnlineItem, source: OnlineSource) async throws -> [OnlineRoute] {
+        let detail = try await details(for: item, source: source)
+        guard !detail.routes.isEmpty else { throw CatalogError("此条目没有可直接播放的媒体地址。") }
+        return detail.routes
+    }
+
+    private static func castNames(_ value: Any?) -> [MovieActor] {
+        let values = value as? [String] ?? [text(value)]
+        let separators = CharacterSet(charactersIn: ",，、/／|;；&\n")
+        var seen: Set<String> = ["", "未知", "内详", "暂无", "不详"]
+        return values.flatMap { $0.components(separatedBy: separators) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { seen.insert($0).inserted }.map { MovieActor(name: $0) }
     }
 
     public static func parseRoutes(from: String, urls: String) -> [OnlineRoute] {

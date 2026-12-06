@@ -12,6 +12,7 @@ final class IndexProtocol: URLProtocol {
         if Self.fail { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
         let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems ?? []
         func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+        precondition(value("Fields")?.split(separator: ",").contains("People") != true)
         let delta = value("MinDateLastSaved") != nil || value("MinDateLastSavedForUser") != nil
         let idsOnly = value("EnableImages") == "false"
         if delta { Self.deltaRequests += 1 } else if !idsOnly { Self.fullRequests += 1 }
@@ -20,6 +21,7 @@ final class IndexProtocol: URLProtocol {
         let items: [[String: Any]] = filtered.map { id in
             ["Id": id, "Name": "Film " + id, "Type": "Movie", "ProductionYear": Self.revision == 0 ? 2024 : 2025,
              "Studios": [["Name": "Apple Studios", "Id": 4]],
+             "People": [["Name": "only-in-film-detail", "Id": "p1", "Type": "Actor"]],
              "MediaStreams": [["Index": 0, "Type": "Video", "Width": 3840, "Height": 2160, "DeliveryUrl": "https://private.test/?api_key=must-not-cache"]]]
         }
         let data = try! JSONSerialization.data(withJSONObject: ["Items": items, "TotalRecordCount": items.count])
@@ -61,6 +63,7 @@ final class IndexProtocol: URLProtocol {
             for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
                 let text = try String(contentsOf: file, encoding: .utf8)
                 try check(!text.contains("must-not-cache") && !text.contains(auth.AccessToken), "cache must not contain credentials or delivery URLs")
+                try check(!text.contains("only-in-film-detail"), "the browsing index must not store actor credits")
             }
             let other = LibraryStore(indexCache: LibraryIndexCache(directory: directory))
             await other.prepareFilters(client: client, selection: "series")

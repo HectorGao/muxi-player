@@ -118,17 +118,24 @@ struct ContentView: View {
                 .frame(width: 960, height: 760)
         }
         .sheet(item: $onlineDetail) { selected in
-            OnlineDetailView(selected: selected, store: online, resume: playback.onlineRecent) { route, episode in
-                playback.playOnline(selected.entry, source: selected.source, route: route, episode: episode)
-                onlineDetail = nil; returnSelection = selection; selection = "playing"
+            MovieDetailNavigation(root: selected.entry, source: selected.source.name, partial: true, media: \.media,
+                                 page: { try await online.actorMovies($1, for: $0, source: selected.source, start: $2) }) { entry, showActor in
+                OnlineDetailView(selected: OnlineSelection(entry: entry, source: selected.source), store: online,
+                                 resume: playback.onlineRecent, showActor: showActor, close: { onlineDetail = nil }) { route, episode in
+                    playback.playOnline(entry, source: selected.source, route: route, episode: episode)
+                    onlineDetail = nil; returnSelection = selection; selection = "playing"
+                }
             }
         }
         .sheet(item: $detail) { selected in
-            MediaDetailView(item: selected.item, client: selected.client, library: selected.library) { fresh, fromStart, sourceID in
-                playback.play(fresh, client: selected.client, queue: selected.library.items.filter { !$0.isContainer }, fromStart: fromStart, sourceID: sourceID)
-                detail = nil
-                returnSelection = selection
-                selection = "playing"
+            let name = connection.sources.first { connection.clients[$0.id] === selected.client }?.name ?? selected.client.serverKind.label
+            MovieDetailNavigation(root: selected.item, source: name, partial: false, media: { $0 },
+                                 page: { _, actor, start in try await selected.client.actorMovies(actor, start: start) }) { item, showActor in
+                MediaDetailView(item: item, client: selected.client, library: selected.library, showActor: showActor,
+                                close: { detail = nil }) { fresh, fromStart, sourceID in
+                    playback.play(fresh, client: selected.client, queue: selected.library.items.filter { !$0.isContainer }, fromStart: fromStart, sourceID: sourceID)
+                    detail = nil; returnSelection = selection; selection = "playing"
+                }
             }
         }
         .onChange(of: connection.selectedSourceID) { _, _ in

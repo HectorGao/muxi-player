@@ -415,6 +415,25 @@ import Testing
         }
     }
 
+    @Test func actorMoviesUseSourceIdentityAndPageBeforeFilteringRoles() async throws {
+        let auth = try decode(Authentication.self, #"{"AccessToken":"fixture-token","User":{"Id":"u","Name":"demo"}}"#)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FixtureProtocol.self]
+        for kind in MediaServerKind.allCases {
+            let connection = Connection(baseURL: base, authentication: auth, serverKind: kind)
+            let client = EmbyClient(baseURL: base, deviceID: "movie-cast-check", connection: connection, session: URLSession(configuration: config))
+            let actor = MovieActor(name: "Alex", id: "a")
+            let first = try await client.actorMovies(actor, limit: 2)
+            #expect(first.films.map(\.id) == ["1"])
+            #expect(first.films.first?.actors.count == 1)
+            #expect(first.next == 2)
+            let end = try await client.actorMovies(actor, start: 2, limit: 2)
+            #expect(end.films.isEmpty && end.next == nil)
+            let unknown = try await client.actorMovies(MovieActor(name: "Alex"))
+            #expect(unknown.films.isEmpty && unknown.next == nil && unknown.notice != nil)
+        }
+    }
+
     @Test func testStudioMetadataRequestedForEmbyAndJellyfin() async throws {
         let auth = try decode(Authentication.self, #"{"AccessToken":"fixture-token","User":{"Id":"u","Name":"demo"}}"#)
         let config = URLSessionConfiguration.ephemeral
@@ -512,7 +531,18 @@ final class FixtureProtocol: URLProtocol {
         var status = 200
         var headers = ["Content-Type": "application/json"]
         let response: String
-        if path.hasSuffix("AuthenticateByName") {
+        if request.value(forHTTPHeaderField: "Authorization")?.contains("movie-cast-check") == true {
+            #expect(path == (jellyfin ? "/proxy/emby/Items" : "/proxy/emby/Users/u/Items"))
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            for (name, value) in ["PersonIds":"a", "PersonTypes":"Actor", "IncludeItemTypes":"Movie", "UserId":"u", "Limit":"2"] {
+                #expect(query.first { $0.name == name }?.value == value)
+            }
+            if query.first(where: { $0.name == "StartIndex" })?.value == "0" {
+                response = #"{"Items":[{"Id":"1","Name":"One","Type":"Movie","People":[{"Id":"a","Name":"Alex","Type":"Actor"},{"Id":"a","Name":"Alex","Type":"Actor"}]},{"Id":"2","Name":"Two","Type":"Movie","People":[{"Id":"a","Name":"Alex","Type":"Director"},{"Id":"b","Name":"Alex","Type":"Actor"}]}],"TotalRecordCount":3}"#
+            } else {
+                response = #"{"Items":[{"Id":"3","Name":"Other","Type":"Series","People":[{"Id":"a","Name":"Alex","Type":"Actor"}]}],"TotalRecordCount":3}"#
+            }
+        } else if path.hasSuffix("AuthenticateByName") {
             #expect(request.httpMethod == "POST")
             let authorization = request.value(forHTTPHeaderField: "Authorization")!
             let expectedClient = jellyfin ? "Muxi%20Player" : "SenPlayer"
